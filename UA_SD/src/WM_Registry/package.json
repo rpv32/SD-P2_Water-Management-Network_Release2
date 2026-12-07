@@ -1,0 +1,9 @@
+{
+  "name": "wm_registry",
+  "version": "1.0.0",
+  "description": "WM_Registry - alta/baja de estaciones y tokens caducables (Release 2)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "ISC"
+}
