@@ -2,6 +2,9 @@ import java.io.*;
 import java.net.*;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Base64;
+import java.util.Scanner;
+import java.util.concurrent.Semaphore;
 
 public class WM_WS_M {
 
@@ -10,6 +13,64 @@ public class WM_WS_M {
 	private volatile String engineHealth = "UNKNOWN";
 	private volatile String engineCause = "";
 	private volatile String engineSessionId = "";
+	private String credencial = "";
+	private String registryUrl = "https://localhost:8443";
+	private volatile byte[] claveSimetrica = null;
+	private final Semaphore autenticar = new Semaphore(0);
+	private String stationId = "";
+	private volatile boolean esperarMenu = true;
+
+
+	private void guardarCredencial() {
+		try { 
+			java.nio.file.Files.writeString(java.nio.file.Path.of("credencial-" + stationId + ".txt"), credencial); 
+		}
+		catch (IOException e) { 
+			System.out.println("No se pudo guardar la credencial: " + e.getMessage()); 
+		}
+	}
+
+	private void cargarCredencial() {
+		try { 
+			credencial = java.nio.file.Files.readString(java.nio.file.Path.of("credencial-" + stationId + ".txt")).trim(); 
+		}
+		catch (IOException e) { credencial = ""; }
+	}
+
+	private void menu() {
+		Scanner t = new Scanner(System.in);
+		while (running) {
+			System.out.println("---- MONITOR " + stationId + " ----\n1.Darse de alta\n2.Autenticarse en Central\n3.Darse de baja\n0.Salir");
+			if (!t.hasNextLine()) return;
+			try {
+				switch (t.nextLine().trim()) {
+					case "1" -> {
+						System.out.print("Localizacion: ");
+						credencial = RegistryClient.alta(registryUrl, stationId, t.nextLine().trim());
+						guardarCredencial();
+						System.out.println("Alta correcta. Credencial guardada.");
+					}
+					case "2" -> {
+						if (credencial.isEmpty()) {
+							System.out.println("No hay credencial. Use primero la opcion 1.");
+						} else {
+							autenticar.release();
+						}
+					}
+					case "3" -> {
+						RegistryClient.baja(registryUrl, stationId);
+						credencial = "";
+						guardarCredencial();
+						System.out.println("Baja correcta.");
+					}
+					case "0" -> { running = false; System.exit(0); }
+					default -> System.out.println("Opcion no valida");
+				}
+			} catch (IOException e) {
+				System.out.println(e.getMessage());
+			}
+		}
+	}
 
 	/*
 	* Lee datos del socket. Supone que se le pasa un buffer con hueco 
@@ -161,15 +222,25 @@ public class WM_WS_M {
 
 	private void mantenerConexionCentral(String hostCentral, int puertoCentral, String stationId){
 		while (running) {
+			if (esperarMenu) {
+				try { 
+					autenticar.acquire(); 
+				} catch (InterruptedException e) { 
+					return;
+				}
+				autenticar.drainPermits();
+				esperarMenu = false;
+			}
 			try (Socket central = new Socket()) {
 				central.connect(new InetSocketAddress(hostCentral, puertoCentral),3000);
+				String token = RegistryClient.obtenerToken(registryUrl, stationId, credencial);
 
 				// Limite de espera para la respuesta al registro.
 				central.setSoTimeout(5000);
 
 				String messageId = UUID.randomUUID().toString();
 
-				escribeSocket(central, "REGISTER#" + messageId + "#" + stationId);
+				escribeSocket(central, "REGISTER#" + messageId + "#" + token);
 
 				String respuesta = leeSocket(central);
 
@@ -181,15 +252,20 @@ public class WM_WS_M {
 
 				String[] campos = respuesta.split("#", -1);
 
-				if (campos.length != 5 || !campos[0].equals("REGISTER_RESULT") || !campos[1].equals(messageId) || !campos[2].equals("OK") || !campos[3].isEmpty()) {
+				if (campos.length != 6 || !campos[0].equals("REGISTER_RESULT") || !campos[1].equals(messageId) || !campos[2].equals("OK") || !campos[3].isEmpty()) {
 					if (campos.length == 5 && campos[0].equals("REGISTER_RESULT")
                         && campos[1].equals(messageId) && campos[2].equals("ERROR")
                         && !campos[3].equals("PERSISTENCE_ERROR")) {
                         System.err.println("REGISTRO_DENEGADO: " + respuesta);
-                        System.exit(2);
+                        esperarMenu = true;
+						continue;
+
                     }
                     throw new IOException("Respuesta de registro no valida: " + respuesta);
 				}
+
+				claveSimetrica = Base64.getDecoder().decode(campos[5]);
+				System.out.println("Clave simetrica recibida (" + claveSimetrica.length + " bytes)");
 
 				System.out.println("Estacion registrada correctamente en WM_Central");
                 centralAutorizada = true;
@@ -199,9 +275,19 @@ public class WM_WS_M {
 				// Al regresar, el bucle vuelve a conectar y registrar.
 				HiloCentral(central, stationId);
                 centralAutorizada = false;
+				claveSimetrica = null;
+				esperarMenu = true;
+				System.out.println("Sesion terminada. Use la opcion 2 para autenticarse de nuevo.");
+				continue;
 
-			} catch (IOException e) {
+			}
+			catch (IllegalStateException e) {
+    			System.err.println(e.getMessage());
+    			esperarMenu = true;
+			}
+			catch (IOException e) {
 				centralAutorizada = false;
+				claveSimetrica = null;
                 System.out.println("WM_Central no disponible: " + e.getMessage());
 			}
 
@@ -226,7 +312,7 @@ public class WM_WS_M {
 	public static void main(String[] args) {
 		WM_WS_M wm_ws_m = new WM_WS_M();
 
-		if (args.length < 4) {
+		if (args.length < 5) {
 			System.out.println(
 					"Debe indicar el puerto del engine, la direccion "
 					+ "del servidor, el puerto del servidor y el ID "
@@ -240,6 +326,8 @@ public class WM_WS_M {
 
 		final String hostCentral = args[1];
 		final String stationId = args[3];
+		wm_ws_m.credencial = args[4];
+		if (args.length > 5) wm_ws_m.registryUrl = args[5];
 
 		try {
 			int puertoEngine = Integer.parseInt(args[0]);

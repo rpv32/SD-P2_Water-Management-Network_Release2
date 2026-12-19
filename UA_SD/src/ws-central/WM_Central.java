@@ -16,6 +16,8 @@ import java.util.UUID;
 import java.time.Instant;
 import java.sql.SQLException;
 
+
+
 public class WM_Central {
 
 	//Estaciones que tiene un Monitor conectado
@@ -25,6 +27,32 @@ public class WM_Central {
 	private static DataBaseManager db;
 	private static KafkaCentral kafka;
 	private static final java.util.ArrayDeque<String> logsWeb = new java.util.ArrayDeque<>();
+	private static final java.util.concurrent.ConcurrentHashMap<String, byte[]> claves = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final java.util.concurrent.ConcurrentHashMap<String, Socket> sockets = new java.util.concurrent.ConcurrentHashMap<>();
+
+
+	public static byte[] generarClave(String stationId, Socket socket) {
+		byte[] k = new byte[32];   // AES-256
+		new java.security.SecureRandom().nextBytes(k);
+		claves.put(stationId, k);
+		sockets.put(stationId, socket);
+		return k;
+	}
+
+	public static byte[] obtenerClave(String stationId) { 
+		return claves.get(stationId); 
+	}
+
+	public static void restaurarClaves(String stationId) {
+		claves.remove(stationId);
+		Socket s = sockets.remove(stationId);
+		if (s != null) { 
+			try { 
+				s.close(); 
+			} catch (java.io.IOException e) { }
+		}
+		System.out.println("AUDIT: claves restauradas para " + stationId);
+	}
 
 	//Registra una estación como conectada, si ya estaba conectada devuelve false, si no devuelve true
 	public static synchronized boolean registrarConexion(String stationId){
@@ -69,6 +97,7 @@ public class WM_Central {
 				2.Bloquear Estaciones
 				3.Activar Estacion
 				4.Iniciar Riego
+				5.Restaurar claves
 				0.Salir
 				"""
 			);
@@ -104,8 +133,19 @@ public class WM_Central {
             				kafka.solicitarRiego(id, operador, duracion);
         				}
 						
+				
 					}catch(Exception e){
 						System.err.println("No se pudo solicitar el riego: "+e.getMessage());
+					}
+				}
+				case "5" -> {
+					try {
+						System.out.print("ID de estacion o * para todas: ");
+						for (String id : estacionesObjetivo(teclado.nextLine().trim())) {
+							restaurarClaves(id);
+						}
+					} catch (Exception e) {
+						System.err.println("No se pudo restaurar: " + e.getMessage());
 					}
 				}
 

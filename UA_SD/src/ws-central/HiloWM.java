@@ -84,21 +84,31 @@ public class HiloWM extends Thread {
 		//Compruebo que la trama sea válida
 		if((registro.length == 3) && (registro[0].compareTo("REGISTER") == 0) && 
 			(registro[1].compareTo("") != 0 && registro[2].compareTo("") != 0)){
+
+				//Registramos con el token
+				String idEstacion;
+				try {
+					idEstacion = TokenUtil.validate(registro[2]).stationId();
+				} catch (Exception e) {
+					return "REGISTER_RESULT#" + registro[1] + "#ERROR#TOKEN_INVALID#Token no valido o caducado";
+				}
+
 				try{
 
-					if(!db.existeEstacion(registro[2])){
+					if(!db.existeEstacion(idEstacion)){
 						return "REGISTER_RESULT#" + registro[1] + "#ERROR#UNKNOWN_STATION#La estacion no existe en la base de datos";
 					}
 					
 					//Compruebo que la estación no esté ya conectada
-					if(WM_Central.registrarConexion(registro[2])){
+					if(WM_Central.registrarConexion(idEstacion)){
 						//Registro correcto
-						this.stationId = registro[2];
+						this.stationId = idEstacion;
 						this.registrada = true;
 						db.marcarMonitorConectado(this.stationId);
 
 						System.out.println("SRV: ID de la estación " + stationId);
-						respuesta = "REGISTER_RESULT#" + registro[1] + "#OK##Estación registrada correctamente";
+						byte[] clave = WM_Central.generarClave(this.stationId, skCliente);
+						respuesta = "REGISTER_RESULT#" + registro[1] + "#OK##Estación registrada correctamente#" + java.util.Base64.getEncoder().encodeToString(clave);
 					}else{
 						//La estación ya estaba conectada
 						respuesta = "REGISTER_RESULT#" + registro[1] + "#ERROR#ALREADY_CONNECTED#La estación ya tiene un Monitor conectado";
