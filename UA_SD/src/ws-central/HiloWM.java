@@ -13,6 +13,12 @@ public class HiloWM extends Thread {
 	private boolean registrada;
 	private int timeoutMonitor;
 
+	private boolean cifrado = false;          // true cuando el canal ya va cifrado
+	private boolean cifrarDesdeAhora = false; // se activa al registrar; "cifrado" se enciende tras enviar REGISTER_RESULT
+	private boolean commError = false;        // true mientras no podamos descifrar sus mensajes
+
+	private static final String TOKEN_SECRET = System.getenv("TOKEN_SECRET");
+
 	public HiloWM(Socket p_cliente, int TimeoutMon, DataBaseManager db)
 	{
 		this.db = db;
@@ -88,7 +94,7 @@ public class HiloWM extends Thread {
 				//Registramos con el token
 				String idEstacion;
 				try {
-					idEstacion = TokenUtil.validate(registro[2]).stationId();
+					idEstacion = TokenUtil.validate(registro[2], TOKEN_SECRET).stationId();
 				} catch (Exception e) {
 					return "REGISTER_RESULT#" + registro[1] + "#ERROR#TOKEN_INVALID#Token no valido o caducado";
 				}
@@ -109,6 +115,7 @@ public class HiloWM extends Thread {
 						System.out.println("SRV: ID de la estación " + stationId);
 						byte[] clave = WM_Central.generarClave(this.stationId, skCliente);
 						respuesta = "REGISTER_RESULT#" + registro[1] + "#OK##Estación registrada correctamente#" + java.util.Base64.getEncoder().encodeToString(clave);
+						cifrarDesdeAhora = true;
 					}else{
 						//La estación ya estaba conectada
 						respuesta = "REGISTER_RESULT#" + registro[1] + "#ERROR#ALREADY_CONNECTED#La estación ya tiene un Monitor conectado";
@@ -322,6 +329,29 @@ public class HiloWM extends Thread {
         return respuesta;
     }
 
+	// Envia una trama a la estacion, cifrada si el canal ya va cifrado
+	private void enviar(String trama) {
+		try {
+			if (cifrado) {
+				byte[] clave = WM_Central.obtenerClave(stationId);
+				if (clave == null) return;                         // claves revocadas
+				trama = "ENC#" + CryptoUtil.cifrar(clave, trama);
+			}
+			escribeSocket(skCliente, trama);
+		} catch (Exception e) {
+			System.out.println("SRV: no se pudo cifrar la respuesta: " + e.getMessage());
+		}
+	}
+
+	// Descifra "ENC#...". Devuelve null si no se puede: clave distinta, trama alterada o sin cifrar
+	private String descifrar(String trama) {
+		if (!trama.startsWith("ENC#")) return null;
+		byte[] clave = WM_Central.obtenerClave(stationId);
+		if (clave == null) return null;
+		try { return CryptoUtil.descifrar(clave, trama.substring(4)); }
+		catch (Exception e) { return null; }
+	}
+
     public void run() {
     	String respuesta = "";
 		String Cadena="";
@@ -339,12 +369,33 @@ public class HiloWM extends Thread {
 					break;
 				}
 
-				//Se valida el mensaje
-				respuesta = this.procesarMensaje(Cadena);
+				// Con el canal cifrado, toda trama debe llegar como ENC#...
+				if(cifrado){
+					String claro = descifrar(Cadena);
+					if(claro == null){
+						if(!commError){            // avisamos solo al empezar el problema
+							commError = true;
+							System.out.println("SRV: [COMM_ERROR] Mensajes no comprensibles de la estacion " + stationId);
+							escribeSocket(skCliente, "ERROR##DECRYPT_FAILED#Mensajes no comprensibles"); // en claro, sin secretos
+						}
+						continue;
+					}
+					if (commError) {
+						commError = false;
+						System.out.println("SRV: [COMM_OK] Comunicacion restaurada con la estacion " + stationId);
+					}
+					Cadena = claro;
+				}
 
-				//Se envia la respuesta al cliente si no está vacía
+				respuesta = this.procesarMensaje(Cadena);
+				
 				if(respuesta.compareTo("") != 0){
-					this.escribeSocket(skCliente, respuesta);
+					this.enviar(respuesta);
+				}
+
+				// El REGISTER_RESULT acaba de salir en claro: a partir de ahora, todo cifrado
+				if(cifrarDesdeAhora){ 
+					cifrado = true; cifrarDesdeAhora = false; 
 				}
 			}
 		}catch (SocketTimeoutException e){
