@@ -12,7 +12,8 @@ $topics = @(
   "wm.station.telemetry",
   "wm.station.results",
   "wm.fo.OP-01.events",
-  "wm.fo.OP-02.events"
+  "wm.fo.OP-02.events",
+  "wm.fo.queries"
 )
 
 foreach ($t in $topics) {
