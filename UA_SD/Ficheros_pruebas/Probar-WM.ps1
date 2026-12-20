@@ -106,7 +106,10 @@ function Open-Central {
   $c
 }
 function Send-Frame([string]$frame) {
-  $c = Open-Central; $s = $c.GetStream()
+  $c = Open-Central
+  $cb = [System.Net.Security.RemoteCertificateValidationCallback]{ param($a,$b,$ch,$e) $true }
+  $s = New-Object System.Net.Security.SslStream($c.GetStream(), $false, $cb)
+  $s.AuthenticateAsClient("localhost")
   Write-UTF $s $frame
   $resp = Read-UTF $s
   $f = @(); if ($resp) { $f = $resp.Split([char]$Sep) }

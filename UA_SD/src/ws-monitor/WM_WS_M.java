@@ -232,8 +232,7 @@ public class WM_WS_M {
 				autenticar.drainPermits();
 				esperarMenu = false;
 			}
-			try (Socket central = new Socket()) {
-				central.connect(new InetSocketAddress(hostCentral, puertoCentral),3000);
+			try (Socket central = TlsUtil.conectar(hostCentral, puertoCentral, 3000)) {
 				String token = RegistryClient.obtenerToken(registryUrl, stationId, credencial);
 
 				// Limite de espera para la respuesta al registro.

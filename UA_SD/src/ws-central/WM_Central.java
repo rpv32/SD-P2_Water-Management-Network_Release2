@@ -1261,7 +1261,7 @@ public class WM_Central {
 		try
 		{
 
-			ServerSocket skServidor = new ServerSocket(Integer.parseInt(puerto));
+			ServerSocket skServidor = TlsUtil.crearServidor(Integer.parseInt(puerto));
 			String rutaDb = System.getenv().getOrDefault("DB_PATH", "wm.db");
 			db = new DataBaseManager(rutaDb);
             db.marcarTodasDesconectadas();
