@@ -284,7 +284,7 @@ public class APICentral {
                         a.put("status", "BLOQUEADA");
                     }
 
-                    db.auditar("CENTRAL", "apicentral", "WEATHER_BLOCK_APPLIED", "OK" + id + ": riego terminado, estacion bloqueada por clima");
+                    db.auditar("CENTRAL", "apicentral", "WEATHER_BLOCK_APPLIED", "OK", id + ": riego terminado, estacion bloqueada por clima");
                 }
 
             } catch (Exception e) {

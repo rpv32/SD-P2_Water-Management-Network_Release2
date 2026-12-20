@@ -171,6 +171,8 @@ public class WM_Central {
 
 		instalarAltas(servidor);
 
+		new APICentral(db, kafka).registrar(servidor);
+
         servidor.createContext("/api/action", intercambio -> {
 			int codigo;
 			var respuesta = mapper.createObjectNode();
