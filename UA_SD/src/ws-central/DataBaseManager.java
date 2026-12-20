@@ -936,4 +936,69 @@ public class DataBaseManager {
 
         return lista.toString();
     }
+
+    // ============ 6. AUDITORIA Y API ============
+
+    public synchronized void auditar(String actor, String ip, String evento, String resultado, String detalle) {
+        try {
+            update("INSERT INTO audit_log "
+                + "(occurred_at, actor, source_ip, event_type, result, detail) "
+                + "VALUES (?, ?, ?, ?, ?, ?)",
+                ahora(), actor, ip, evento, resultado, detalle);
+        } catch (SQLException e) {
+            System.out.println("Error BD (auditar): " + e.getMessage());
+        }
+        System.out.println("AUDIT " + evento + " " + resultado + " " + actor
+                + (ip != null ? " " + ip : "") + (detalle != null ? " " + detalle : ""));
+    }
+
+    // Version corta: actor, evento, resultado, detalle (sin IP).
+    public synchronized void auditar(String actor, String evento, String resultado, String detalle) {
+        auditar(actor, null, evento, resultado, detalle);
+    }
+
+    public synchronized boolean estaBloqueada(String stationId) throws SQLException {
+        return existe("SELECT 1 FROM station_runtime_state WHERE station_id = ? AND blocked = 1", stationId);
+    }
+
+    public synchronized String listarOperariosJson() throws SQLException {
+        var lista = new com.fasterxml.jackson.databind.ObjectMapper().createArrayNode();
+        String sql = "SELECT operator_id, full_name, active FROM operators ORDER BY operator_id";
+        try (PreparedStatement ps = conexion.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                var o = lista.addObject();
+                o.put("operatorId", rs.getString("operator_id"));
+                o.put("name", rs.getString("full_name"));
+                o.put("active", rs.getInt("active") == 1);
+            }
+        }
+        return lista.toString();
+    }
+
+    public synchronized String listarRiegosEnCursoJson() throws SQLException {
+        var lista = new com.fasterxml.jackson.databind.ObjectMapper().createArrayNode();
+        String sql = "SELECT s.session_id, s.request_id, s.station_id, s.operator_id, "
+                + "s.status, s.planned_duration_seconds, s.started_at, "
+                + "r.current_flow_lpm, r.current_volume_litres "
+                + "FROM watering_sessions s "
+                + "LEFT JOIN station_runtime_state r ON r.active_session_id = s.session_id "
+                + "WHERE s.status IN ('AUTHORIZED', 'RUNNING') "
+                + "ORDER BY s.station_id";
+        try (PreparedStatement ps = conexion.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                var o = lista.addObject();
+                o.put("sessionId", rs.getString("session_id"));
+                o.put("requestId", rs.getString("request_id"));
+                o.put("stationId", rs.getString("station_id"));
+                o.put("operatorId", rs.getString("operator_id"));
+                o.put("status", rs.getString("status"));
+                o.put("plannedSeconds", rs.getInt("planned_duration_seconds"));
+                String inicio = rs.getString("started_at");
+                o.put("startedAt", inicio == null ? "" : inicio);
+                o.put("flow", rs.getDouble("current_flow_lpm"));
+                o.put("volume", rs.getDouble("current_volume_litres"));
+            }
+        }
+        return lista.toString();
+    }
 }

@@ -256,7 +256,17 @@ CREATE TABLE IF NOT EXISTS operator_events_outbox (
     FOREIGN KEY (related_request_id) REFERENCES watering_requests(request_id),
     FOREIGN KEY (related_session_id) REFERENCES watering_sessions(session_id)
 );
- 
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    source_ip TEXT,
+    event_type TEXT NOT NULL,
+    result TEXT NOT NULL,
+    detail TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_requests_station
     ON watering_requests(station_id);
  
