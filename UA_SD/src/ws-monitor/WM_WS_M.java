@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.Base64;
 import java.util.Scanner;
 import java.util.concurrent.Semaphore;
+import java.security.GeneralSecurityException;
 
 public class WM_WS_M {
 
@@ -179,7 +180,7 @@ public class WM_WS_M {
 			if(Actual.equals("KO") && !UltimoNotificado.equals("KO")){
 				String trama = "INCIDENT#" + UUID.randomUUID() + "#" + stationId + "#" + causa + "#" + sesion + "#" + Instant.now();
     			try	{
-					escribeSocket(Central, trama);
+					escribeCentral(Central, trama);
 				}
 				catch (Exception e)
 				{
@@ -191,7 +192,7 @@ public class WM_WS_M {
 			else if(Actual.equals("OK") && !UltimoNotificado.equals("OK")){
 				String trama = "RECOVERY#" + UUID.randomUUID() + "#" + stationId + "#" + Instant.now();
    				try{
-					escribeSocket(Central, trama);
+					escribeCentral(Central, trama);
 				}
 				catch (Exception e)
 				{
@@ -204,7 +205,7 @@ public class WM_WS_M {
 
 			String trama = "MONITOR_HEARTBEAT#" + UUID.randomUUID() + "#" + stationId + "#" + Actual + "#" + Instant.now();
     		try{
-				escribeSocket(Central, trama);
+				escribeCentral(Central, trama);
 			}
 			catch (Exception e)
 			{
@@ -271,6 +272,11 @@ public class WM_WS_M {
                 centralAutorizada = true;
                 System.out.println("MONITOR_READY");
 
+				central.setSoTimeout(0);   // el lector espera sin limite
+				Thread lector = new Thread(() -> escucharCentral(central), "monitor-lector-central");
+				lector.setDaemon(true);
+				lector.start();
+
 				// Se queda aqui hasta perder Central.
 				// Al regresar, el bucle vuelve a conectar y registrar.
 				HiloCentral(central, stationId);
@@ -302,6 +308,38 @@ public class WM_WS_M {
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				return;
+			}
+		}
+	}
+
+	// Escribe en el socket de Central, siempre cifrado
+	private void escribeCentral(Socket s, String trama) throws IOException {
+		byte[] clave = claveSimetrica;
+		if (clave == null) throw new IOException("Sin clave simetrica");
+		try {
+			escribeSocket(s, "ENC#" + CryptoUtil.cifrar(clave, trama));
+		} catch (GeneralSecurityException e) {
+			throw new IOException("No se pudo cifrar la trama", e);
+		}
+	}
+
+	// Muestra lo que Central nos cuenta: errores y mensajes no comprensibles
+	private void escucharCentral(Socket s) {
+		while (running) {
+			String trama = leeSocket(s);
+			if (trama == null) {
+				System.out.println("WM_Central ha cerrado la conexion. Si se han revocado las claves, use la opcion 2 del menu.");
+				return;
+			}
+			byte[] clave = claveSimetrica;
+			if (trama.startsWith("ENC#") && clave != null) {
+				try {
+					System.out.println("WM_Central: " + CryptoUtil.descifrar(clave, trama.substring(4)));
+				} catch (Exception e) {
+					System.out.println("[COMM_ERROR] Mensajes con WM_Central no comprensibles");
+				}
+			} else {
+				System.out.println("WM_Central: " + trama);     // p. ej. ERROR##DECRYPT_FAILED#...
 			}
 		}
 	}
