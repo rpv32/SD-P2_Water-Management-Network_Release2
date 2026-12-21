@@ -37,6 +37,8 @@ public class APICentral {
         servidor.createContext("/api/operators", x -> listado(x, 1));
         servidor.createContext("/api/sessions", x -> listado(x, 2));
         servidor.createContext("/api/weather/alerts", x -> listado(x, 3));
+        servidor.createContext("/api/audit", this::auditoria);
+        servidor.createContext("/api/keys/", this::claves);
         servidor.createContext(PREFIJO, this::alerta);
 
         //Ejecutamos el hilo que va ir revisando las estaciones pendientes cada segundo
@@ -290,6 +292,71 @@ public class APICentral {
             } catch (Exception e) {
                 System.err.println("APICENTRAL pendiente " + id + ": " + e.getMessage());
             }
+        }
+    }
+
+    private void auditoria(HttpExchange x) throws IOException{
+        try{
+            if(!"GET".equals(x.getRequestMethod())){
+                x.getResponseHeaders().set("Allow", "GET");
+                enviar(x, 405, json.createObjectNode().put("message", "Debe utilizar GET.").toString());
+                return;
+            }
+            int limite = 100;
+            String q = x.getRequestURI().getRawQuery();
+
+            if (q != null && q.startsWith("limit=")){
+                try{ limite = Integer.parseInt(q.substring(6));}catch(NumberFormatException e){}
+            }
+            enviar(x, 200, db.listarAuditoriaJson(limite));
+        }catch (Exception e){
+            System.err.println("APICENTRAL " + e.getMessage());
+            enviar(x, 503, json.createObjectNode().put("message", "No se pudo consultar.").toString());
+        }
+    }
+
+    // DELETE /api/keys/{id}: revoca las claves de una estacion (requiere X-Admin-Key = ADMIN_KEY de Central)
+    private void claves(HttpExchange x) throws IOException{
+        try{
+            String ip = x.getRequestHeaders().getFirst("X-Forwarded-For");
+            if (ip != null && !ip.isBlank()) ip = ip.split(",")[0].trim();
+            else ip = x.getRemoteAddress().getAddress().getHostAddress();
+
+            if (!"DELETE".equals(x.getRequestMethod())) {
+                x.getResponseHeaders().set("Allow", "DELETE");
+                enviar(x, 405, json.createObjectNode().put("message", "Use DELETE.").toString());
+                return;
+            }
+            String admin = System.getenv("ADMIN_KEY");
+            String recibida = x.getRequestHeaders().getFirst("X-Admin-Key");
+            boolean autorizado = admin != null && !admin.isBlank() && recibida != null
+                    && java.security.MessageDigest.isEqual(
+                            admin.getBytes(StandardCharsets.UTF_8), recibida.getBytes(StandardCharsets.UTF_8));
+
+            if (!autorizado){
+                db.auditar("desconocido", ip, "KEYS_REVOKE_DENIED", "ERROR", x.getRequestURI().getPath());
+                enviar(x, 403, json.createObjectNode().put("message", "No autorizado.").toString());
+                return;
+            }
+
+            String id = x.getRequestURI().getPath().substring("/api/keys/".length());
+
+            if(!id.matches("[A-Za-z0-9_-]{1,64}")){
+                enviar(x, 400, json.createObjectNode().put("message", "ID de estacion no valido.").toString());
+                return;
+            }
+
+            if(!db.existeEstacion(id)){
+                enviar(x, 404, json.createObjectNode().put("message", "La estacion no existe.").toString());
+                return;
+            }
+
+            WM_Central.restaurarClaves(id);
+
+            enviar(x, 200, json.createObjectNode().put("stationId", id).put("status", "CLAVES_REVOCADAS").toString());
+        }catch(Exception e){
+            System.err.println("APICENTRAL " + e.getMessage());
+            enviar(x, 503, json.createObjectNode().put("message", "No se pudo procesar la peticion.").toString());
         }
     }
 }
