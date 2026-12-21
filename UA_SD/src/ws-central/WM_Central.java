@@ -45,14 +45,33 @@ public class WM_Central {
 
 	public static void restaurarClaves(String stationId) {
 		claves.remove(stationId);
-		Socket s = sockets.remove(stationId);
-		if (s != null) { 
-			try { 
-				s.close(); 
-			} catch (java.io.IOException e) { }
-		}
-		System.out.println("AUDIT: claves restauradas para " + stationId);
+        Socket s = sockets.remove(stationId);
+        db.marcarClavesRevocadas(stationId, true);
+        try {
+            if (kafka != null) kafka.enviarOrden(stationId, "BLOCK_STATION");
+            db.bloquearEstacion(stationId);
+        } catch (Exception e) {
+            System.err.println("No se pudo bloquear la estacion " + stationId + ": " + e.getMessage());
+        }
+        db.auditar("CENTRAL", "consola/api", "KEYS_REVOKED", "OK",
+                stationId + ": claves restauradas, estacion fuera de servicio hasta nueva autenticacion");
+        if (s != null) {
+            try { s.close(); } catch (java.io.IOException e) { }
+        }
 	}
+
+	/** Tras una autenticacion correcta: si las claves estaban revocadas, la estacion vuelve a servicio. */
+    public static void renovarServicioTrasRevocacion(String stationId, String ip) {
+        if (!db.clavesRevocadas(stationId)) return;
+        db.marcarClavesRevocadas(stationId, false);
+        try {
+            if (kafka != null) kafka.enviarOrden(stationId, "ACTIVATE_STATION");
+            db.activarEstacion(stationId);
+        } catch (Exception e) {
+            System.err.println("No se pudo reactivar la estacion " + stationId + ": " + e.getMessage());
+        }
+        db.auditar(stationId, ip, "KEYS_RENEWED", "OK", "Nueva autenticacion: claves nuevas y estacion de nuevo en servicio");
+    }
 
 	//Registra una estación como conectada, si ya estaba conectada devuelve false, si no devuelve true
 	public static synchronized boolean registrarConexion(String stationId){
