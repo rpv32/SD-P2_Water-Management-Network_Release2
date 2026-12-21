@@ -31,4 +31,13 @@ node_modules/
 certs/
 *.db
 
+#Archivos Operator
 archivos_fo/
+
+# Credenciales, certificados y datos de ejecución
+credencial-*.txt
+certs/
+data/
+registry.db
+*.p12
+
