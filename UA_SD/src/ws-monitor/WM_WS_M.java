@@ -20,6 +20,7 @@ public class WM_WS_M {
 	private final Semaphore autenticar = new Semaphore(0);
 	private String stationId = "";
 	private volatile boolean esperarMenu = true;
+	private volatile byte[] claveOriginal = null;
 
 
 	private void guardarCredencial() {
@@ -41,7 +42,7 @@ public class WM_WS_M {
 	private void menu() {
 		Scanner t = new Scanner(System.in);
 		while (running) {
-			System.out.println("---- MONITOR " + stationId + " ----\n1.Darse de alta\n2.Autenticarse en Central\n3.Darse de baja\n0.Salir");
+			System.out.println("---- MONITOR " + stationId + " ----\n1.Darse de alta\n2.Autenticarse en Central\n3.Darse de baja\n4.(Prueba)Corromper/restaurar clave local\n0.Salir");
 			if (!t.hasNextLine()) return;
 			try {
 				switch (t.nextLine().trim()) {
@@ -63,6 +64,22 @@ public class WM_WS_M {
 						credencial = "";
 						guardarCredencial();
 						System.out.println("Baja correcta.");
+					}
+					case "4" -> {
+						byte[] k = claveSimetrica;
+						if (k == null) {
+							System.out.println("No hay clave: autentiquese primero (opcion 2).");
+						} else if (claveOriginal == null) {
+							claveOriginal = k.clone();
+							byte[] mala = k.clone();
+							mala[0] ^= (byte) 0xFF;
+							claveSimetrica = mala;
+							System.out.println("PRUEBA: clave local corrompida. Central debe detectar mensajes no comprensibles.");
+						} else {
+							claveSimetrica = claveOriginal;
+							claveOriginal = null;
+							System.out.println("PRUEBA: clave local restaurada.");
+						}
 					}
 					case "0" -> { running = false; System.exit(0); }
 					default -> System.out.println("Opcion no valida");
@@ -265,6 +282,7 @@ public class WM_WS_M {
 				}
 
 				claveSimetrica = Base64.getDecoder().decode(campos[5]);
+				claveOriginal = null;
 				System.out.println("Clave simetrica recibida (" + claveSimetrica.length + " bytes)");
 
 				System.out.println("Estacion registrada correctamente en WM_Central");
@@ -337,8 +355,10 @@ public class WM_WS_M {
 				} catch (Exception e) {
 					System.out.println("[COMM_ERROR] Mensajes con WM_Central no comprensibles");
 				}
+			} else if (trama.contains("DECRYPT_FAILED")) {
+				System.out.println("[COMM_ERROR] WM_Central no comprende los mensajes de esta estacion (claves distintas)");
 			} else {
-				System.out.println("WM_Central: " + trama);     // p. ej. ERROR##DECRYPT_FAILED#...
+				System.out.println("WM_Central: " + trama);
 			}
 		}
 	}
@@ -377,6 +397,10 @@ public class WM_WS_M {
 				System.out.println("Puerto reservado para el Engine: " + puertoEngine);
 
 				new Thread(() -> wm_ws_m.mantenerConexionCentral(hostCentral, puertoCentral, stationId),"monitor-central").start();
+				wm_ws_m.stationId = stationId;
+				Thread menu = new Thread(wm_ws_m::menu, "monitor-menu");
+				menu.setDaemon(true);
+				menu.start();
 
 				while(true){
 					try(Socket skEngine = SocketEngine.accept()) {
