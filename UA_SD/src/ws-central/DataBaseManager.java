@@ -749,6 +749,8 @@ public class DataBaseManager {
                 e.put("operatorId", op == null ? "" : op);
                 e.put("flow", rs.getDouble("current_flow_lpm"));
                 e.put("volume", rs.getDouble("current_volume_litres"));
+                e.put("commError", erroresComunicacion.contains(rs.getString("station_id")));
+                e.put("keysRevoked", clavesRevocadasSet.contains(rs.getString("station_id")));
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("No se pudieron consultar las estaciones", ex);
@@ -997,6 +999,47 @@ public class DataBaseManager {
                 o.put("startedAt", inicio == null ? "" : inicio);
                 o.put("flow", rs.getDouble("current_flow_lpm"));
                 o.put("volume", rs.getDouble("current_volume_litres"));
+            }
+        }
+        return lista.toString();
+    }
+
+        // ============ 7. SEGURIDAD: estado en memoria y consulta de auditoria ============
+
+    private final java.util.Set<String> erroresComunicacion = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> clavesRevocadasSet = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public void marcarErrorComunicacion(String stationId, boolean error) {
+        if (error) erroresComunicacion.add(stationId); else erroresComunicacion.remove(stationId);
+    }
+
+    public void marcarClavesRevocadas(String stationId, boolean revocadas) {
+        if (revocadas) clavesRevocadasSet.add(stationId); else clavesRevocadasSet.remove(stationId);
+    }
+
+    public boolean clavesRevocadas(String stationId) {
+        return clavesRevocadasSet.contains(stationId);
+    }
+
+    public synchronized String listarAuditoriaJson(int limite) throws SQLException {
+        var lista = new com.fasterxml.jackson.databind.ObjectMapper().createArrayNode();
+        String sql = "SELECT audit_id, occurred_at, actor, source_ip, event_type, result, detail "
+                + "FROM audit_log ORDER BY audit_id DESC LIMIT ?";
+        try (PreparedStatement ps = conexion.prepareStatement(sql)) {
+            ps.setInt(1, Math.max(1, Math.min(limite, 500)));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    var o = lista.addObject();
+                    o.put("id", rs.getInt("audit_id"));
+                    o.put("at", rs.getString("occurred_at"));
+                    o.put("actor", rs.getString("actor"));
+                    String ip = rs.getString("source_ip");
+                    o.put("ip", ip == null ? "" : ip);
+                    o.put("event", rs.getString("event_type"));
+                    o.put("result", rs.getString("result"));
+                    String d = rs.getString("detail");
+                    o.put("detail", d == null ? "" : d);
+                }
             }
         }
         return lista.toString();
